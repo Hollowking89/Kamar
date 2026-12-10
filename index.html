@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Kamar 3D</title>
+<meta name="claude:search" content="Model 3D interaktif sebuah kamar tidur dibuat dengan Three.js. Pengguna bisa memutar, zoom, dan berpindah antara tampak atas dan dalam kamar. Berisi kasur merah, lemari putih, rak mobil koleksi, cermin, dan jendela.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#e9e6e0;--fg:#222;--btn:#ffffffd9;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1f1f22;--fg:#eee;--btn:#333c}}
+:root[data-theme="dark"]{--bg:#1f1f22;--fg:#eee;--btn:#333c}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#ui{position:fixed;left:0;right:0;bottom:calc(10px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+button{background:#1b1530cc;color:#e9ddff;border:1px solid #8b5cf6aa;border-radius:999px;padding:9px 16px;font-size:14px;backdrop-filter:blur(6px)}
+#panel{position:fixed;left:12px;right:12px;bottom:calc(64px + env(safe-area-inset-bottom,0px));max-width:420px;margin:auto;background:#150f26e6;border:1px solid #8b5cf666;border-radius:16px;padding:14px 16px;color:#eadcff;display:none;backdrop-filter:blur(8px)}
+#panel h2{margin:0 0 6px;font-size:18px;color:#c4a1ff}#panel p{margin:0 0 10px;font-size:14px;line-height:1.45}
+#hint{color:#f3e6d8;position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:0;right:0;text-align:center;font-size:13px;opacity:.7}
+</style>
+</head>
+<body>
+<div id="hint">Ketuk benda di kamar untuk menjelajah · geser untuk memutar</div>
+<div id="panel"><h2 id="pt"></h2><p id="pd"></p><button id="pb">Kembali</button></div>
+<div id="ui">
+<button id="b1">Tampak atas</button>
+<button id="b2">Dalam kamar</button>
+<button id="b3">Atap: tampil</button>
+<button id="b4">Putar otomatis</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const dark=matchMedia('(prefers-color-scheme:dark)').matches;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x0e0b18);
+const cam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.05,50);
+const ren=new THREE.WebGLRenderer({antialias:true});
+ren.setSize(innerWidth,innerHeight);ren.setPixelRatio(Math.min(devicePixelRatio,2));
+ren.shadowMap.enabled=true;ren.shadowMap.type=THREE.PCFSoftShadowMap;
+ren.outputEncoding=THREE.sRGBEncoding;ren.toneMapping=THREE.ACESFilmicToneMapping;ren.toneMappingExposure=.95;
+document.body.appendChild(ren.domElement);
+const ctl=new THREE.OrbitControls(cam,ren.domElement);
+ctl.enableDamping=true;ctl.maxPolarAngle=Math.PI*.96;ctl.screenSpacePanning=true;ctl.minDistance=.2;ctl.maxDistance=14;ctl.zoomSpeed=1.2;ctl.panSpeed=1.1;
+ctl.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_PAN};
+ctl.addEventListener('start',()=>{tw=null;});
+
+scene.add(new THREE.HemisphereLight(0xb9a6ff,0x2a2040,.28));
+const dl=new THREE.DirectionalLight(0xffa02a,.45);dl.position.set(-4,3,-.8);dl.castShadow=true;
+dl.shadow.mapSize.set(1024,1024);Object.assign(dl.shadow.camera,{left:-4,right:4,top:4,bottom:-4});
+scene.add(dl);
+const pl=new THREE.PointLight(0xffd9a8,.3,8);pl.position.set(0,2.8,0);scene.add(pl);
+// sinar senja masuk lewat jendela (dinding barat)
+const sp=new THREE.SpotLight(0xffb030,5,10,.7,.5,1);sp.position.set(-2.0,1.5,-.6);sp.target.position.set(1.2,.1,-.3);
+sp.castShadow=true;sp.shadow.mapSize.set(1024,1024);scene.add(sp,sp.target);
+
+const M=(c,o={})=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.8},o));
+function box(w,h,d,x,y,z,mat,ry=0,parent=scene){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+  m.position.set(x,y+h/2,z);m.rotation.y=ry;m.castShadow=m.receiveShadow=true;parent.add(m);return m;}
+function cyl(r,h,x,y,z,mat,seg=24){
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,seg),mat);
+  m.position.set(x,y+h/2,z);m.castShadow=true;scene.add(m);return m;}
+function plane(w,h,x,y,z,rx,ry,mat){
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),mat);
+  m.position.set(x,y,z);m.rotation.set(rx,ry,0);m.receiveShadow=true;scene.add(m);return m;}
+
+const W=4.2,D=4.0,H=3.0,hx=W/2,hz=D/2;
+const wallM=M(0xa79dba,{roughness:.95});
+// lantai
+function tex(draw,rx,ry){const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');draw(g);
+  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);t.encoding=THREE.sRGBEncoding;t.anisotropy=4;return t;}
+const floorTex=tex(g=>{g.fillStyle='#ece3d4';g.fillRect(0,0,128,128);g.strokeStyle='#cdc2ae';g.lineWidth=4;g.strokeRect(0,0,128,128);g.fillStyle='#ffffff22';g.fillRect(10,10,50,50);},1/.6,1/.6);
+const ceilTex=tex(g=>{g.fillStyle='#dcd8d0';g.fillRect(0,0,128,128);g.strokeStyle='#bdb8ae';for(let i=0;i<14;i++){g.lineWidth=1;g.beginPath();g.moveTo(0,10+i*8+Math.random()*4);g.bezierCurveTo(40,i*8,90,20+i*8,128,10+i*8);g.stroke();}g.strokeStyle='#8f8a80';g.lineWidth=5;g.beginPath();g.moveTo(0,1);g.lineTo(128,1);g.stroke();},.25,5);
+const LS=pts=>{const s=new THREE.Shape();pts.forEach(([x,y],i)=>i?s.lineTo(x,y):s.moveTo(x,y));return s;};
+const fl=new THREE.Mesh(new THREE.ShapeGeometry(LS([[-2.1,-.9],[-.3,-.9],[-.3,-2],[2.1,-2],[2.1,2],[-2.1,2]])),M(0xffffff,{roughness:.3,map:floorTex}));
+fl.rotation.x=-Math.PI/2;fl.receiveShadow=true;scene.add(fl);
+// dinding (menghadap ke dalam)
+plane(W,H,0,H/2,-hz,0,0,wallM);
+plane(2.4,H,.9,H/2,hz,0,Math.PI,wallM);        // dinding rak (belakang tonjolan)
+plane(1.1,H,-.3,H/2,1.45,0,Math.PI/2,wallM);   // dinding foto (siku tonjol)
+plane(1.8,H,-1.2,H/2,.9,0,Math.PI,wallM);      // dinding pintu gelap (lebih maju)
+plane(2.9,H,-hx,H/2,-.55,0,Math.PI/2,wallM);   // dinding jendela
+plane(D,H,hx,H/2,0,0,-Math.PI/2,wallM);
+// atap PVC + list emas
+const ceil=new THREE.Group();scene.add(ceil);
+const cm=new THREE.Mesh(new THREE.ShapeGeometry(LS([[-2.1,-2],[2.1,-2],[2.1,2],[-.3,2],[-.3,.9],[-2.1,.9]])),M(0xffffff,{roughness:.8,map:ceilTex}));
+cm.rotation.x=Math.PI/2;cm.position.y=H;ceil.add(cm);
+const gold=M(0x8b5cf6,{emissive:0x8b5cf6,emissiveIntensity:1.8});
+[[W,.06,.06,0,H-.06,-hz+.03],[2.4,.06,.06,.9,H-.06,hz-.03],[.06,.06,D,hx-.03,H-.06,0],[.06,.06,1.1,-.27,H-.06,1.45],[1.8,.06,.06,-1.2,H-.06,.87],[.06,.06,2.9,-hx+.03,H-.06,-.55]]
+ .forEach(a=>{const b=box(...a,gold);scene.remove(b);ceil.add(b);});
+const lamp=cyl(.07,.02,0,H-.02,0,M(0xffffff,{emissive:0xfff2cc,emissiveIntensity:.8}));scene.remove(lamp);ceil.add(lamp);
+
+[[W,.1,.02,0,0,-hz+.01],[.02,.1,D,hx-.01,0,0],[2.4,.1,.02,.9,0,hz-.01],[.02,.1,1.1,-.29,0,1.45],[1.8,.1,.02,-1.2,0,.89],[.02,.1,2.9,-hx+.01,0,-.55]].forEach(a=>box(...a,M(0xffffff)));
+// ===== Kasur (sudut belakang-kanan) =====
+const red=M(0xc8102e,{roughness:.9}),beige=M(0xcdb99a);
+;            // kasur bawah (tarik)
+box(2.0,.5,1.3,1.05,0,-1.35,beige);          // dipan
+box(2.0,.2,1.3,1.05,.5,-1.35,red);              // kasur merah
+box(.1,1.1,1.4,2.05,0,-1.35,M(0xb07a55));      // headboard berplastik
+box(.45,.12,.7,1.8,.7,-1.65,red);               // bantal
+box(.45,.12,.7,1.8,.7,-1.05,red);
+box(.3,.12,.4,1.7,.7,-1.35,M(0x9a9088));        // bantal abu
+box(.5,.06,.4,0.0,.7,-1.6,M(0x2b2f6b));         // lipatan kain
+// kipas berdiri
+const dm=M(0x151515);
+cyl(.2,.03,.9,0,-.45,dm);cyl(.02,1.1,.9,.03,-.45,dm,8);
+const fh=cyl(.24,.03,.9,1.1,-.45,M(0x333333,{transparent:true,opacity:.55}),32);fh.rotation.z=Math.PI/2;fh.position.x=.9;
+box(.12,.205,1.31,.55,.5,-1.35,M(0x2a8c82));            // garis hijau seprai
+const ring=new THREE.Mesh(new THREE.TorusGeometry(.24,.01,8,32),dm);ring.rotation.y=Math.PI/2;ring.position.set(.9,1.115,-.45);scene.add(ring);
+const hub=new THREE.Mesh(new THREE.SphereGeometry(.04,12,12),dm);hub.position.set(.9,1.115,-.45);scene.add(hub);
+// pemanas
+box(.28,.65,.28,1.8,0,-.55,M(0x1b1b1b));
+
+// ===== Lemari putih marmer =====
+box(.9,1.9,.5,-.55,0,-hz+.27,M(0xf6f6f6,{roughness:.3}));
+box(.03,.3,.03,-.58,.9,-hz+.54,M(0xe0a08a));box(.03,.3,.03,-.52,.9,-hz+.54,M(0xe0a08a));
+box(.3,.05,.2,-.5,1.9,-hz+.3,M(0x222222));
+// ===== Rak baju + jaket =====
+const pm=M(0xeeeeee);
+cyl(.015,1.55,-1.8,0,-.3,pm,8);cyl(.015,1.55,-1.8,0,-1.85,pm,8);
+const bar=cyl(.015,1.55,-1.8,1.55,-1.07,pm,8);bar.rotation.x=Math.PI/2;bar.position.set(-1.8,1.55,-1.07);
+[[-1.7,0x1d2a44],[-1.58,0x2a3556],[-1.46,0x3a3f4a],[-1.34,0x15213a],[-1.22,0x6b5a40]].forEach(([z,c])=>box(.38,1.0,.1,-1.8,.5,z,M(c)));
+box(.4,.04,1.3,-1.8,.12,-1.1,M(0x8b1a2b));
+// ===== Jendela (dinding barat) =====
+const fr=M(0xf2f2f2);
+plane(.9,1.1,-hx+.01,1.35,-0.6,0,Math.PI/2,M(0xffd060,{emissive:0xff9a20,emissiveIntensity:1.4}));
+box(.06,.06,1.0,-hx+.03,.78,-.6,fr);box(.06,.06,1.0,-hx+.03,1.9,-.6,fr);
+box(.06,1.12,.06,-hx+.03,.8,-.1,fr);box(.06,1.12,.06,-hx+.03,.8,-1.1,fr);box(.06,1.12,.06,-hx+.03,.8,-.6,fr);
+plane(.9,.12,-hx+.01,2.3,-.6,0,Math.PI/2,M(0xffe08a,{emissive:0xffa030,emissiveIntensity:1.4}));
+// tiang jemuran + topi
+box(.3,.08,.3,-1.8,1.0,-.3,M(0x8a7350)); // topi
+// cermin berdiri
+box(.5,1.6,.05,-1.95,0,.25,fr,Math.PI/2);
+box(.04,1.45,.42,-1.92,.07,.25,M(0xcfe0e6,{metalness:.6,roughness:.1}),Math.PI/2);
+box(.04,.5,.55,-1.9,1.5,.25,M(0xa04080),Math.PI/2);
+// pintu gelap (dinding barat, depan)
+box(.85,2.0,.06,-1.25,0,.87,M(0x3a1d14));
+box(1.0,.01,.1,-1.25,0,.85,M(0xb5ada0));
+box(.01,.5,.25,-hx+.02,.95,.62,M(0x7a8f4a)); // handuk
+// stool hitam + stop kontak
+const bl=M(0x2d3338);
+box(.34,.04,.34,-.6,.72,.6,bl);
+[[-.14,-.14],[.14,-.14],[-.14,.14],[.14,.14]].forEach(([a,b])=>box(.03,.72,.03,-.6+a,0,.6+b,bl));
+box(.1,.1,.02,-.65,1.2,.88,M(0xffffff));
+// ===== Dinding depan =====
+box(.06,2.0,.85,hx-.03,0,1.45,M(0xb98458));
+box(.04,.04,.14,hx-.08,1.0,1.15,M(0xaaaaaa));  // pintu kayu
+box(.04,1.2,.04,1.8,0,hz-.1,M(0xdddddd));box(.18,.1,.05,1.85,0,hz-.1,M(0x2f8fc9)); // sapu
+const wood=M(0xa8683a);
+box(.75,.55,.08,.55,1.2,hz-.06,wood);                 // rak hot wheels
+for(let r=0;r<6;r++){
+  box(.7,.01,.07,.55,1.24+r*.085,hz-.06,M(0x6b3d1f));
+  for(let i=0;i<8;i++)box(.06,.03,.025,.25+i*.075,1.25+r*.085,hz-.07,M(new THREE.Color().setHSL(Math.random(),.8,.5)));
+}
+[[.3,.1,.07,0x1d2a2a,0x22ff88],[.45,.08,.1,0x222222,0x4da3ff],[.62,.06,.08,0x0f5a3a,0xff4d4d],[.78,.12,.06,0xdddddd,0x22ff88]].forEach(([x,h,w,c,l])=>{box(w,h,.06,x,1.75,hz-.06,M(c));box(.012,.012,.01,x,1.75+h*.7,hz-.095,M(l,{emissive:l,emissiveIntensity:2}));});
+cyl(.04,.09,.88,1.75,hz-.06,M(0x2b2b33),16);
+box(.58,.75,.45,.0,.0,hz-.26,M(0xf7f4ee));            // lemari plastik
+box(.6,.03,.47,.0,.75,hz-.26,M(0x6a4a3a));
+box(.16,.14,.1,.1,.78,hz-.2,M(0x7b1f1f));
+box(.2,.06,.14,.2,.78,hz-.35,M(0xd8c9a8));
+box(.1,.04,.07,-.2,.78,hz-.35,M(0x0f5a3a));box(.012,.012,.01,-.17,.82,hz-.31,M(0x22ff88,{emissive:0x22ff88,emissiveIntensity:2}));
+// tong sampah hijau
+box(.28,.4,.22,1.0,.22,hz-.2,M(0x1e6b5e));box(.28,.06,.22,1.0,.62,hz-.2,M(0x161616));
+// panel sekering + bingkai foto
+box(.12,.17,.02,1.35,1.5,hz-.01,M(0xdfe9e3));
+box(.03,.55,.45,-.28,1.3,1.4,M(0x555555));
+box(.01,.45,.35,-.26,1.35,1.4,M(0xe8c8c8));
+// stop kontak + kabel (dinding timur)
+box(.03,.12,.12,hx-.02,1.1,-.6,M(0xffffff));
+
+// ===== Kamera & tombol =====
+const views={atas:[0,6.2,4.4,0,.6,0],dalam:[-1.6,1.55,1.7,1,.7,-1.1]};
+let tw=null;
+function go(k,now){const v=views[k];tw={p:new THREE.Vector3(v[0],v[1],v[2]),t:new THREE.Vector3(v[3],v[4],v[5])};
+  if(now){cam.position.copy(tw.p);ctl.target.copy(tw.t);tw=null;ctl.update();}}
+go('atas',true);
+b1.onclick=()=>go('atas');b2.onclick=()=>go('dalam');
+b3.onclick=()=>{ceil.visible=!ceil.visible;b3.textContent='Atap: '+(ceil.visible?'tampil':'sembunyi');};
+// ===== Neon & papan nama =====
+const n1=new THREE.PointLight(0x8b5cf6,.4,6);n1.position.set(1,2.5,-1.5);
+const n2=new THREE.PointLight(0x3b82f6,.3,6);n2.position.set(-1.2,2.5,1.2);const sun=new THREE.PointLight(0xffa830,1.4,5);sun.position.set(-1.6,1.5,-.6);scene.add(n1,n2,sun);
+const sc=document.createElement('canvas');sc.width=512;sc.height=96;const sg=sc.getContext('2d');
+sg.font='600 38px system-ui,sans-serif';sg.textAlign='center';sg.textBaseline='middle';sg.shadowColor='#a855f7';sg.shadowBlur=18;sg.fillStyle='#f0e4ff';sg.fillText('Selamat datang di kamarku',256,50);
+const sign=new THREE.Mesh(new THREE.PlaneGeometry(1.9,.36),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(sc),transparent:true}));
+sign.position.set(1.0,2.35,-hz+.02);scene.add(sign);
+
+// ===== Interaktif: ketuk benda =====
+const info=[
+['Kasur Liverpool','Seprai merah ala Liverpool, headboard masih terbungkus plastik, dan ada kasur tarik di bawahnya.',[1.05,.4,-1.35],[2.0,.8,1.3],[.3,1.9,.9],[1.1,.4,-1.3]],
+['Lemari putih','Lemari dua pintu bermotif marmer dengan gagang pink. Di atasnya ada barang-barang kecil.',[-.55,.95,-1.73],[.9,1.9,.5],[-.5,1.4,.9],[-.55,1.0,-1.7]],
+['Rak Hot Wheels','Koleksi mobil Hot Wheels tersusun di rak kayu, dengan perangkat IoT di atasnya.',[.55,1.48,1.94],[.75,.55,.1],[.55,1.45,.4],[.55,1.45,2]],
+['Jendela','Jendela geser dengan lubang angin di atasnya. Sore hari cahaya senja masuk dari sini.',[-2.05,1.5,-.6],[.1,1.7,1.0],[-.3,1.4,-.6],[-2.1,1.5,-.6]],
+['Jemuran','Tiang jemuran berisi jaket, dengan topi anyaman tergantung di tiangnya dan rak kecil di bawah.',[-1.8,.8,-1.07],[.4,1.6,1.6],[-.2,1.3,-.2],[-1.8,.8,-1.1]],
+['Cermin berdiri','Cermin tinggi yang disampiri kain batik, bersandar di dekat pintu.',[-1.95,.8,.25],[.5,1.6,.5],[-.4,1.2,.5],[-1.95,.9,.25]],
+['Lemari plastik','Lemari laci empat susun. Di atasnya ada tumpukan buku dan perangkat IoT.',[0,.6,1.74],[.6,1.2,.5],[.3,1.3,.2],[0,.7,1.8]]
+];
+const hits=[];
+const hl=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),new THREE.LineBasicMaterial({color:0xc4a1ff}));
+hl.visible=false;scene.add(hl);
+info.forEach(([t,d,c,s,cp,lk])=>{const m=new THREE.Mesh(new THREE.BoxGeometry(...s),new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}));
+  m.position.set(...c);m.userData={t,d,s,cp,lk};scene.add(m);hits.push(m);});
+const rc=new THREE.Raycaster(),mp=new THREE.Vector2();let focus=false,down=null;
+function pick(e){const r=ren.domElement.getBoundingClientRect();mp.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);rc.setFromCamera(mp,cam);const h=rc.intersectObjects(hits)[0];return h&&h.object;}
+ren.domElement.addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;const o=pick(e);hl.visible=!!o;if(o){hl.position.copy(o.position);hl.scale.set(...o.userData.s);}ren.domElement.style.cursor=o?'pointer':'grab';});
+ren.domElement.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+ren.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;const o=pick(e);if(o)openItem(o);});
+function openItem(o){const u=o.userData;focus=true;hl.visible=false;ctl.autoRotate=false;
+  tw={p:new THREE.Vector3(...u.cp),t:new THREE.Vector3(...u.lk)};
+  pt.textContent=u.t;pd.textContent=u.d;panel.style.display='block';hint.style.display='none';}
+pb.onclick=()=>{focus=false;panel.style.display='none';hint.style.display='block';go('atas');};
+b4.onclick=()=>{ctl.autoRotate=!ctl.autoRotate;ctl.autoRotateSpeed=1.2;};
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);});
+(function loop(){requestAnimationFrame(loop);
+  if(tw){tw.n=(tw.n||0)+1;cam.position.lerp(tw.p,.08);ctl.target.lerp(tw.t,.08);if(tw.n>70||cam.position.distanceTo(tw.p)<.01)tw=null;}
+  ctl.update();ren.render(scene,cam);})();
+</script>
+</body>
+</html>
